@@ -24,9 +24,9 @@ class Settings(BaseSettings):
         env_file=str(_BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
-    gemini_api_key: str = Field(default="", validation_alias="GEMINI_API_KEY")
     chroma_db_dir: str = Field(
         default=str(_BACKEND_DIR / "vectorstore"),
         validation_alias="CHROMA_DB_DIR",
@@ -35,10 +35,14 @@ class Settings(BaseSettings):
         default=str(_BACKEND_DIR / "uploads"),
         validation_alias="UPLOAD_DIR",
     )
-    model_name: str = Field(default="gemini-2.0-flash", validation_alias="MODEL_NAME")
-    embedding_model: str = Field(
-        default="models/embedding-001",
-        validation_alias="EMBEDDING_MODEL",
+    max_upload_size_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        gt=0,
+        validation_alias="MAX_UPLOAD_SIZE_BYTES",
+    )
+    embedding_provider: str = Field(
+        default="hash",
+        validation_alias="EMBEDDING_PROVIDER",
     )
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173,https://lang-rag-git-main-kruthicas-projects.vercel.app",
