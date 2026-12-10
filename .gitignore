@@ -12,11 +12,14 @@ venv/
 node_modules/
 frontend/dist/
 
-# Data
+# Data & downloaded models
 backend/uploads/*
 !backend/uploads/.gitkeep
 backend/vectorstore/*
 !backend/vectorstore/.gitkeep
+backend/downloaded_modal/
+backend/downloaded_rag_model/
+backend/downloaded_embed_model/
 
 # IDE
 .idea/
