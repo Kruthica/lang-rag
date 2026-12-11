@@ -247,6 +247,28 @@ class RagPipelineTests(unittest.TestCase):
         self.assertIn("Germany", followup)
         self.assertEqual({source.filename for source in followup_sources}, {"germany.pdf"})
 
+    def test_summary_request_retrieves_document_context_across_chunks(self):
+        store = VectorStoreService(self.settings)
+        store.add_documents(
+            [
+                Document(
+                    page_content="The project began in 2023.",
+                    metadata={"document_id": "summary", "source": "report.pdf", "page": 1},
+                ),
+                Document(
+                    page_content="The project completed its first phase in 2024.",
+                    metadata={"document_id": "summary", "source": "report.pdf", "page": 2},
+                ),
+            ]
+        )
+        rag = RAGService(self.settings, vector_store=store)
+
+        context, sources = rag.retrieve("Summarize this document")
+
+        self.assertIn("2023", context)
+        self.assertIn("2024", context)
+        self.assertEqual({source.filename for source in sources}, {"report.pdf"})
+
     def test_generation_receives_retrieved_context_and_returns_model_answer(self):
         self.settings.hf_token = "test-token"
         store = VectorStoreService(self.settings)

@@ -13,6 +13,14 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: EMBEDDING_PROVIDER
+        value: hash
+      - key: HF_MODEL_ID
+        value: meta-llama/Meta-Llama-3.1-8B-Instruct
+      - key: HF_FALLBACK_MODEL_ID
+        value: HuggingFaceH4/zephyr-7b-beta
+      - key: LLM_TIMEOUT_SECONDS
+        value: "120"
       - key: CHROMA_DB_DIR
         value: /tmp/vectorstore
       - key: UPLOAD_DIR

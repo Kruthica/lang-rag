@@ -52,6 +52,14 @@ class Settings(BaseSettings):
         default=120.0,
         validation_alias="LLM_TIMEOUT_SECONDS",
     )
+    hf_model_id: str = Field(
+        default="meta-llama/Meta-Llama-3.1-8B-Instruct",
+        validation_alias="HF_MODEL_ID",
+    )
+    hf_fallback_model_id: str = Field(
+        default="HuggingFaceH4/zephyr-7b-beta",
+        validation_alias="HF_FALLBACK_MODEL_ID",
+    )
     collection_name: str = Field(
         default="rag_documents",
         validation_alias="CHROMA_COLLECTION_NAME",
