@@ -50,6 +50,16 @@ STOP_WORDS = {
     "not", "but", "all", "any", "out", "too", "use", "using",
 }
 
+SUMMARY_TERMS = {
+    "summary",
+    "summarize",
+    "overview",
+    "gist",
+    "main",
+    "points",
+    "key",
+}
+
 
 def _significant_terms(text: str) -> set[str]:
     return {
@@ -57,6 +67,11 @@ def _significant_terms(text: str) -> set[str]:
         for term in re.findall(r"\w+", text.lower())
         if len(term) > 2 and term not in STOP_WORDS
     }
+
+
+def _is_summary_request(question: str) -> bool:
+    terms = _significant_terms(question)
+    return bool(terms.intersection(SUMMARY_TERMS))
 
 
 def _build_context(
@@ -131,24 +146,33 @@ class RAGService:
     ) -> Tuple[str, List[SourceChunk]]:
         retrieval_query = question
         query_terms = _significant_terms(question)
-        if not query_terms and history:
+        if history:
             recent_history = history[-4:]
-            retrieval_query = " ".join(
-                [message.content for message in recent_history] + [question]
-            )
-            query_terms = _significant_terms(retrieval_query)
+            # Resolve short or pronoun-based follow-ups against the recent
+            # conversation while preserving the user's exact question in the
+            # vector query.
+            followup_markers = {"it", "this", "that", "they", "them", "its", "he", "she"}
+            unresolved_terms = query_terms.intersection(followup_markers)
+            if not query_terms or unresolved_terms:
+                retrieval_query = " ".join(
+                    [message.content for message in recent_history] + [question]
+                )
+                query_terms = _significant_terms(retrieval_query)
 
         results = self.vector_store.similarity_search_with_score(
             retrieval_query,
             k=k,
         )
-        results = [
-            (document, score)
-            for document, score in results
-            if score >= MIN_RELEVANCE_SCORE
-            and query_terms
-            and query_terms.intersection(_significant_terms(document.page_content))
-        ]
+        if _is_summary_request(question):
+            results = results
+        else:
+            results = [
+                (document, score)
+                for document, score in results
+                if score >= MIN_RELEVANCE_SCORE
+                and query_terms
+                and query_terms.intersection(_significant_terms(document.page_content))
+            ]
 
         if not results:
             return "", []
@@ -203,7 +227,15 @@ class RAGService:
             )
 
         llm = self._get_llm()
-        for model_id in (HF_MODEL_ID, HF_FALLBACK_MODEL_ID):
+        model_ids = (
+            self.settings.hf_model_id.strip() or HF_MODEL_ID,
+            self.settings.hf_fallback_model_id.strip() or HF_FALLBACK_MODEL_ID,
+        )
+        seen_model_ids = set()
+        for model_id in model_ids:
+            if model_id in seen_model_ids:
+                continue
+            seen_model_ids.add(model_id)
             try:
                 response = await asyncio.to_thread(
                     llm.chat_completion,
@@ -213,7 +245,9 @@ class RAGService:
                     temperature=0.2,
                 )
                 answer = response.choices[0].message.content
-                return AskResponse(answer=answer, sources=sources)
+                if isinstance(answer, str) and answer.strip():
+                    return AskResponse(answer=answer.strip(), sources=sources)
+                raise ValueError("The language model returned an empty answer")
             except Exception as exc:
                 last_error = exc
                 logger.warning("Hugging Face model %s failed: %s", model_id, exc)
