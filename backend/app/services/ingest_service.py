@@ -12,11 +12,88 @@ from langchain_core.documents import Document
 from app.core.config import Settings, get_settings
 from app.core.logging_config import get_logger
 from app.services.chunker import chunk_documents
-from app.services.pdf_loader import PDFLoadError, load_pdf
+from app.services.pdf_loader import (
+    DOCX_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    PDF_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    TEXT_EXTENSIONS,
+    PDFLoadError,
+    load_document,
+)
 from app.services.vector_store import VectorStoreService
 from app.utils.file_utils import add_document_record, ensure_dir, load_registry
 
 logger = get_logger(__name__)
+
+EXTENSION_CONTENT_TYPES = {
+    **{
+        ext: {
+            "",
+            "application/pdf",
+            "application/x-pdf",
+            "application/octet-stream",
+            "binary/octet-stream",
+        }
+        for ext in PDF_EXTENSIONS
+    },
+    **{
+        ext: {
+            "",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/octet-stream",
+            "binary/octet-stream",
+        }
+        for ext in DOCX_EXTENSIONS
+    },
+    **{
+        ext: {
+            "",
+            "text/plain",
+            "text/markdown",
+            "text/x-markdown",
+            "text/csv",
+            "application/csv",
+            "application/vnd.ms-excel",
+            "application/json",
+            "application/octet-stream",
+        }
+        for ext in TEXT_EXTENSIONS
+    },
+    **{
+        ext: {
+            "",
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+            "application/octet-stream",
+        }
+        for ext in IMAGE_EXTENSIONS
+    },
+}
+
+
+def _validate_file_header(extension: str, header: bytes) -> None:
+    """Reject disguised or corrupted uploads based on leading magic bytes."""
+    if extension in PDF_EXTENSIONS:
+        if b"%PDF-" not in header:
+            raise PDFLoadError("The uploaded file is not a valid PDF")
+        return
+    if extension in DOCX_EXTENSIONS:
+        if not header.startswith(b"PK"):
+            raise PDFLoadError("The uploaded file is not a valid DOCX document")
+        return
+    if extension in TEXT_EXTENSIONS:
+        if b"\x00" in header:
+            raise PDFLoadError("The uploaded text file appears to contain binary data")
+        return
+    if extension in IMAGE_EXTENSIONS:
+        is_png = header.startswith(b"\x89PNG\r\n\x1a\n")
+        is_jpeg = header.startswith(b"\xff\xd8\xff")
+        is_webp = header.startswith(b"RIFF") and b"WEBP" in header[:16]
+        if not (is_png or is_jpeg or is_webp):
+            raise PDFLoadError("The uploaded file is not a valid PNG, JPG, or WEBP image")
 
 
 class IngestService:
@@ -31,14 +108,20 @@ class IngestService:
         self.vector_store = vector_store or VectorStoreService(self.settings)
 
     async def save_upload(self, file: UploadFile) -> Tuple[Path, str]:
-        """Stream a size-limited PDF to disk and return its path and digest."""
+        """Stream a size-limited document to disk and return its path and digest."""
         original = Path((file.filename or "document.pdf").replace("\\", "/")).name
-        if not original.lower().endswith(".pdf"):
-            raise PDFLoadError("Only PDF files are allowed")
+        extension = Path(original).suffix.lower()
+        if extension not in SUPPORTED_EXTENSIONS:
+            raise PDFLoadError(
+                "Unsupported file type. Allowed: PDF, DOCX, TXT, MD, CSV, PNG, JPG, WEBP."
+            )
 
         content_type = (file.content_type or "").lower().split(";", 1)[0].strip()
-        if content_type not in {"", "application/pdf", "application/octet-stream"}:
-            raise PDFLoadError("The uploaded file must have PDF content type")
+        allowed_types = EXTENSION_CONTENT_TYPES.get(extension, {""})
+        if content_type not in allowed_types:
+            if extension in PDF_EXTENSIONS:
+                raise PDFLoadError("The uploaded file must have PDF content type")
+            raise PDFLoadError(f"Unexpected content type '{content_type}' for {extension} upload")
 
         destination = self.upload_dir / f"{uuid.uuid4()}_{original}"
         digest = hashlib.sha256()
@@ -59,9 +142,8 @@ class IngestService:
                     output.write(chunk)
 
             if total_size == 0:
-                raise PDFLoadError("The uploaded PDF is empty")
-            if b"%PDF-" not in header:
-                raise PDFLoadError("The uploaded file is not a valid PDF")
+                raise PDFLoadError("The uploaded file is empty")
+            _validate_file_header(extension, bytes(header))
         except Exception:
             destination.unlink(missing_ok=True)
             raise
@@ -71,7 +153,7 @@ class IngestService:
 
     def ingest_file(self, path: Path, filename: str) -> Tuple[str, int]:
         """
-        Process one PDF on disk. Returns (document_id, chunk_count).
+        Process one document on disk. Returns (document_id, chunk_count).
         """
         doc_id = path.name.split("_", 1)[0] if "_" in path.name else str(uuid.uuid4())
 
@@ -79,14 +161,14 @@ class IngestService:
             logger.info("Document %s already indexed, skipping", doc_id)
             return doc_id, 0
 
-        pages = load_pdf(path, document_id=doc_id, filename=filename)
+        pages = load_document(path, document_id=doc_id, filename=filename)
         chunks = chunk_documents(pages)
         count = self.vector_store.add_documents(chunks)
 
         return doc_id, count
 
     def rebuild_index_if_empty(self) -> int:
-        """Re-index registered PDFs when the persisted vector file is missing or stale."""
+        """Re-index registered uploads when the persisted vector file is missing or stale."""
         if self.vector_store.has_documents():
             if not self.vector_store.needs_reindex():
                 return 0
@@ -111,7 +193,7 @@ class IngestService:
                 continue
 
             try:
-                pages = load_pdf(path, document_id=document_id, filename=filename)
+                pages = load_document(path, document_id=document_id, filename=filename)
             except PDFLoadError as exc:
                 logger.warning(
                     "Skipping unreadable upload during index rebuild: %s",

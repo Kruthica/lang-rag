@@ -32,6 +32,34 @@ import type {
 } from './types/rag';
 
 const MAX_MB = 50;
+const SUPPORTED_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.txt',
+  '.md',
+  '.csv',
+  '.json',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+];
+const ACCEPTED_FILE_TYPES =
+  '.pdf,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv,application/json,image/png,image/jpeg,image/webp';
+
+function isSupportedDocument(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return SUPPORTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+async function bufferBrowserFile(file: File): Promise<File> {
+  const buffer = await file.arrayBuffer();
+  return new File([buffer], file.name, {
+    type: file.type || '',
+    lastModified: file.lastModified,
+  });
+}
+
 const MODE_OPTIONS: { value: RetrievalMode; label: string; desc: string }[] = [
   { value: 'balanced', label: 'Balanced', desc: 'Hybrid semantic + keyword retrieval' },
   { value: 'strict', label: 'Strict Citations', desc: 'High-confidence passages only' },
@@ -160,6 +188,8 @@ export default function App() {
   const [inspector, setInspector] = useState<InspectorPayload>(null);
   const [dropzoneHover, setDropzoneHover] = useState(false);
   const [windowDragActive, setWindowDragActive] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [isWakingBackend, setIsWakingBackend] = useState(false);
   const [orbPulse, setOrbPulse] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -172,7 +202,10 @@ export default function App() {
 
   const refreshDocuments = useCallback(async (includeChunks = false) => {
     try {
-      const apiDocs = await listDocuments(includeChunks);
+      const apiDocs = await listDocuments(includeChunks, () =>
+        setIsWakingBackend(true),
+      );
+      setIsWakingBackend(false);
       setDocuments((prev) => {
         const prevById = new Map(prev.map((d) => [d.id, d]));
         return apiDocs.map((apiDoc) => {
@@ -185,6 +218,7 @@ export default function App() {
         });
       });
     } catch {
+      setIsWakingBackend(false);
       toast.error('Could not load documents');
     }
   }, []);
@@ -192,6 +226,19 @@ export default function App() {
   useEffect(() => {
     void refreshDocuments(false);
   }, [refreshDocuments]);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      dragCounterRef.current = 0;
+      setWindowDragActive(false);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('blur', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('blur', clearDrag);
+    };
+  }, []);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -229,44 +276,85 @@ export default function App() {
       const selected = Array.from(incoming);
       const validFiles = selected.filter(
         (file) =>
-          file.name.toLowerCase().endsWith('.pdf') &&
-          file.size <= MAX_MB * 1024 * 1024,
+          isSupportedDocument(file) && file.size <= MAX_MB * 1024 * 1024,
       );
       if (validFiles.length !== selected.length) {
-        toast.error('Only PDF files up to 50MB can be uploaded');
+        const msg = `Only PDF, DOCX, TXT, MD, CSV, or PNG/JPG files up to ${MAX_MB}MB are supported`;
+        setUploadNotice(msg);
+        toast.error(msg);
+      } else {
+        setUploadNotice(null);
       }
-      if (validFiles.length === 0) return;
+      if (validFiles.length === 0) {
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
 
       setOrbPulse((p) => p + 1);
       const placeholders: DocumentItem[] = validFiles.map((file, idx) => ({
         id: `pending-${Date.now()}-${idx}`,
         name: file.name,
-        extension: 'PDF',
+        extension: (file.name.split('.').pop() || 'PDF').toUpperCase(),
         sizeBytes: file.size,
-        uploadedAt: 'Uploading…',
+        uploadedAt: 'Preparing…',
         status: 'indexing',
-        progress: 40,
+        progress: 15,
         enabled: true,
-        summary: 'Indexing PDF…',
+        summary: 'Preparing upload…',
         chunks: [],
       }));
       const placeholderIds = new Set(placeholders.map((p) => p.id));
       setDocuments((prev) => [...placeholders, ...prev]);
 
       try {
-        const result = await uploadFiles(validFiles, (pct) => {
-          setDocuments((prev) =>
-            prev.map((doc) =>
-              placeholderIds.has(doc.id) ? { ...doc, progress: pct } : doc,
-            ),
-          );
-        });
+        // Materialize browser File handles before resetting input.value so CORS preflight cannot invalidate them in Chromium.
+        const bufferedFiles = await Promise.all(validFiles.map(bufferBrowserFile));
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+
+        const result = await uploadFiles(
+          bufferedFiles,
+          (pct) => {
+            setDocuments((prev) =>
+              prev.map((doc) =>
+                placeholderIds.has(doc.id)
+                  ? {
+                      ...doc,
+                      progress: pct,
+                      uploadedAt: pct >= 100 ? 'Indexing…' : `Uploading ${pct}%…`,
+                    }
+                  : doc,
+              ),
+            );
+          },
+          () => {
+            setIsWakingBackend(true);
+            setDocuments((prev) =>
+              prev.map((doc) =>
+                placeholderIds.has(doc.id)
+                  ? { ...doc, uploadedAt: 'Waking server…' }
+                  : doc,
+              ),
+            );
+          },
+        );
+        setIsWakingBackend(false);
         if (result.uploaded.length > 0) {
           toast.success(`Ready: ${result.uploaded.length} file(s) indexed`);
         }
-        result.skipped.forEach((msg) => toast.error(msg));
+        if (result.skipped.length > 0) {
+          setUploadNotice(result.skipped.join(' | '));
+          result.skipped.forEach((msg) => toast.error(msg));
+        }
       } catch (error: unknown) {
-        toast.error(getRequestError(error, 'Upload failed'));
+        setIsWakingBackend(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+        const message = getRequestError(error, 'Upload failed');
+        setUploadNotice(message);
+        toast.error(message);
       } finally {
         setDocuments((prev) => prev.filter((doc) => !placeholderIds.has(doc.id)));
         await refreshDocuments(false);
@@ -506,19 +594,6 @@ export default function App() {
 
       {/* Minimal Dashed Upload Dropzone */}
       <div className="p-4">
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".pdf,application/pdf"
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              void handleUploadFiles(e.target.files);
-              e.target.value = '';
-            }
-          }}
-          className="hidden"
-        />
         <div
           role="button"
           tabIndex={0}
@@ -550,12 +625,33 @@ export default function App() {
         >
           <UploadCloud className="mb-2.5 h-6 w-6 text-[#C84BFF]" />
           <p className="text-xs font-medium text-[#F2ECF9]">
-            Drop PDFs or click to upload
+            Drop documents or click to upload
           </p>
           <p className="mt-1 text-[11px] text-[#7D7096]">
-            PDF only · max {MAX_MB}MB
+            PDF, DOCX, TXT, PNG/JPG · max {MAX_MB}MB
           </p>
         </div>
+
+        {isWakingBackend && (
+          <p className="mt-2.5 flex items-center gap-1.5 px-1 text-[11px] text-[#FF9BFF]">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Waking server, please wait…
+          </p>
+        )}
+
+        {uploadNotice && (
+          <div className="mt-2.5 flex items-start justify-between gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-[11px] leading-snug text-rose-200">
+            <span>{uploadNotice}</span>
+            <button
+              type="button"
+              onClick={() => setUploadNotice(null)}
+              aria-label="Dismiss upload error"
+              className="shrink-0 text-rose-300/80 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Compact Documents List */}
@@ -589,6 +685,11 @@ export default function App() {
                     >
                       {doc.name}
                     </p>
+                    {isIndexing && (
+                      <p className="truncate text-[10px] text-[#FF9BFF]">
+                        {doc.uploadedAt}
+                      </p>
+                    )}
                   </div>
                 </button>
 
@@ -623,6 +724,18 @@ export default function App() {
       onDrop={handleDrop}
       className="flex h-screen w-screen overflow-hidden bg-[#0A0812] text-[#F2ECF9]"
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept={ACCEPTED_FILE_TYPES}
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleUploadFiles(Array.from(e.target.files));
+          }
+        }}
+        className="hidden"
+      />
       {/* Desktop Persistent Minimal Left Sidebar */}
       <aside className="hidden w-[264px] shrink-0 border-r border-white/[0.07] lg:block">
         {sidebarContent}
@@ -807,14 +920,14 @@ export default function App() {
 
       {/* Window-wide Drag & Drop Overlay */}
       {windowDragActive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A0812]/85 p-6 backdrop-blur-sm">
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#0A0812]/85 p-6 backdrop-blur-sm">
           <div className="flex max-w-sm flex-col items-center rounded-2xl border border-dashed border-[#C84BFF] bg-[#140F24]/90 px-10 py-10 text-center">
             <UploadCloud className="mb-3 h-8 w-8 text-[#FF9BFF]" />
             <p className="text-sm font-medium text-[#F2ECF9]">
               Drop documents to upload
             </p>
             <p className="mt-1 text-xs text-[#8D7FA8]">
-              PDFs will be indexed for Document Chat
+              PDF, DOCX, TXT, or images will be indexed for Document Chat
             </p>
           </div>
         </div>

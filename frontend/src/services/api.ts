@@ -17,10 +17,33 @@ const configuredBaseURL =
 const baseURL = configuredBaseURL.replace(/\/+$/, '');
 const client = axios.create({
   baseURL,
-  timeout: 120000,
+  timeout: 180000,
 });
 
 export type { HealthResponse };
+
+function isTransientWakeError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false;
+  if (error.code === 'ERR_CANCELED') return false;
+  const status = error.response?.status;
+  return status === undefined || status === 502 || status === 503 || status === 504;
+}
+
+async function withColdStartRetry<T>(
+  operation: () => Promise<T>,
+  onWakeUp?: () => void,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!isTransientWakeError(error)) {
+      throw error;
+    }
+    onWakeUp?.();
+    await client.get<HealthResponse>('/health', { timeout: 65000 }).catch(() => undefined);
+    return operation();
+  }
+}
 
 interface StreamCallbacks {
   onSources?: (sources: SourceChunk[]) => void;
@@ -90,25 +113,33 @@ export async function checkHealth(): Promise<HealthResponse> {
 export async function uploadFiles(
   files: File[],
   onProgress?: (progress: number) => void,
+  onWakeUp?: () => void,
 ): Promise<UploadResponse> {
-  const form = new FormData();
-  files.forEach((file) => form.append('files', file));
+  return withColdStartRetry(async () => {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file, file.name));
 
-  const { data } = await client.post<UploadResponse>('/upload', form, {
-    onUploadProgress: (event: AxiosProgressEvent) => {
-      if (onProgress && event.total) {
-        onProgress(Math.round((event.loaded * 100) / event.total));
-      }
-    },
-  });
-  return data;
+    const { data } = await client.post<UploadResponse>('/upload', form, {
+      onUploadProgress: (event: AxiosProgressEvent) => {
+        if (onProgress && event.total) {
+          onProgress(Math.round((event.loaded * 100) / event.total));
+        }
+      },
+    });
+    return data;
+  }, onWakeUp);
 }
 
-export async function listDocuments(includeChunks = false): Promise<DocumentInfo[]> {
-  const { data } = await client.get<{ documents: DocumentInfo[] }>('/documents', {
-    params: includeChunks ? { include_chunks: true } : undefined,
-  });
-  return data.documents;
+export async function listDocuments(
+  includeChunks = false,
+  onWakeUp?: () => void,
+): Promise<DocumentInfo[]> {
+  return withColdStartRetry(async () => {
+    const { data } = await client.get<{ documents: DocumentInfo[] }>('/documents', {
+      params: includeChunks ? { include_chunks: true } : undefined,
+    });
+    return data.documents;
+  }, onWakeUp);
 }
 
 export async function deleteDocument(id: string): Promise<void> {

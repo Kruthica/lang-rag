@@ -18,14 +18,14 @@ async def upload_documents(
     files: List[UploadFile] = File(...),
 ) -> UploadResponse:
     """
-    Upload one or more PDFs and report each file's indexing result.
+    Upload one or more supported documents and report each file's indexing result.
     """
     ingest: IngestService = get_ingest_service()
     uploaded: List[UploadResultItem] = []
     skipped: List[str] = []
 
     for file in files:
-        name = file.filename or "unknown.pdf"
+        name = file.filename or "document"
         try:
             doc_id, filename, count = await ingest.process_upload(file)
             uploaded.append(
@@ -41,7 +41,7 @@ async def upload_documents(
             skipped.append(f"{name}: {exc}")
         except VectorStoreError:
             logger.exception("Indexing failed for %s", name)
-            skipped.append(f"{name}: Could not index this PDF. Please try again.")
+            skipped.append(f"{name}: Could not index this document. Please try again.")
         except Exception:
             logger.exception("Upload failed for %s", name)
             skipped.append(f"{name}: Processing failed. Please try again.")

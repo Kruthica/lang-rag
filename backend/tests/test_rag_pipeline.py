@@ -568,6 +568,71 @@ class RagPipelineTests(unittest.TestCase):
         self.assertLessEqual(len(strict_sources), 5)
         self.assertGreater(len(synthesis_sources), len(strict_sources))
 
+    def test_upload_supports_txt_docx_png_and_scanned_pdf_via_ocr(self):
+        from docx import Document as DocxBuilder
+        from PIL import Image, ImageDraw
+        from pypdf import PdfReader
+
+        service = IngestService(self.settings)
+
+        # 1. Plain text upload
+        txt_id, txt_name, txt_chunks = asyncio.run(
+            service.process_upload(
+                upload_file("notes.txt", b"Vector search indexes document passages.", "text/plain")
+            )
+        )
+        self.assertTrue(txt_id)
+        self.assertEqual(txt_name, "notes.txt")
+        self.assertGreaterEqual(txt_chunks, 1)
+
+        # 2. Word .docx upload
+        docx_buf = io.BytesIO()
+        doc = DocxBuilder()
+        doc.add_paragraph("Microprocessor architecture covers pipelining and cache memory.")
+        doc.save(docx_buf)
+        docx_id, docx_name, docx_chunks = asyncio.run(
+            service.process_upload(
+                upload_file(
+                    "architecture.docx",
+                    docx_buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            )
+        )
+        self.assertTrue(docx_id)
+        self.assertEqual(docx_name, "architecture.docx")
+        self.assertGreaterEqual(docx_chunks, 1)
+
+        # 3. Direct PNG image + image-only PDF with OCR fallback mocked cleanly
+        img_buf = io.BytesIO()
+        Image.new("RGB", (240, 80), color=(255, 255, 255)).save(img_buf, format="PNG")
+        png_bytes = img_buf.getvalue()
+
+        scan_pdf_buf = io.BytesIO()
+        Image.new("RGB", (240, 80), color=(255, 255, 255)).save(scan_pdf_buf, format="PDF")
+        # Confirm created PDF actually carries an image object for pypdf
+        _ = PdfReader(io.BytesIO(scan_pdf_buf.getvalue()))
+
+        with patch(
+            "app.services.pdf_loader.extract_text_from_image_bytes",
+            return_value="Scanned Chemistry Lab Manual Experiment 5 hydrolysis",
+        ):
+            img_id, _, img_chunks = asyncio.run(
+                service.process_upload(upload_file("scan.png", png_bytes, "image/png"))
+            )
+            self.assertGreaterEqual(img_chunks, 1)
+            self.assertTrue(service.vector_store.document_already_indexed(img_id))
+
+            pdf_id, _, pdf_chunks = asyncio.run(
+                service.process_upload(upload_file("scanned_unique.pdf", scan_pdf_buf.getvalue()))
+            )
+            self.assertGreaterEqual(pdf_chunks, 1)
+            matches = service.vector_store.similarity_search_with_score(
+                "hydrolysis experiment", k=2, document_ids=[pdf_id]
+            )
+            self.assertTrue(matches)
+            self.assertIn("hydrolysis", matches[0][0].page_content)
+
 
 if __name__ == "__main__":
     unittest.main()
