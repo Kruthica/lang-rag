@@ -1,6 +1,6 @@
 """API schemas — separate from internal service types for stable contracts."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -64,6 +64,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     history: List[ChatMessage] = Field(default_factory=list)
     document_ids: Optional[List[str]] = None
+    retrieval_mode: Literal["balanced", "strict", "synthesis"] = "balanced"
     stream: bool = False
 
 

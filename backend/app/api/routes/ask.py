@@ -19,7 +19,10 @@ async def ask_question(body: AskRequest) -> AskResponse:
 
     try:
         return await rag.ask(
-            body.question, body.history, document_ids=body.document_ids
+            body.question,
+            body.history,
+            document_ids=body.document_ids,
+            retrieval_mode=body.retrieval_mode,
         )
     except TimeoutError as exc:
         logger.error("Ask timeout: %s", exc)
@@ -39,7 +42,10 @@ async def ask_question_stream(body: AskRequest):
     async def event_generator():
         try:
             async for event in rag.ask_stream_events(
-                body.question, body.history, document_ids=body.document_ids
+                body.question,
+                body.history,
+                document_ids=body.document_ids,
+                retrieval_mode=body.retrieval_mode,
             ):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception:

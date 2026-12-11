@@ -23,6 +23,26 @@ TOP_K = 8
 MIN_RELEVANCE_SCORE = 0.08
 SEMANTIC_HIGH_CONFIDENCE = 0.55
 SEMANTIC_MIN_RELEVANCE = 0.45
+RETRIEVAL_MODE_SETTINGS: Dict[str, Dict[str, float | int]] = {
+    "balanced": {
+        "k": TOP_K,
+        "hash_min": MIN_RELEVANCE_SCORE,
+        "semantic_high": SEMANTIC_HIGH_CONFIDENCE,
+        "semantic_min": SEMANTIC_MIN_RELEVANCE,
+    },
+    "strict": {
+        "k": 5,
+        "hash_min": 0.14,
+        "semantic_high": 0.62,
+        "semantic_min": 0.52,
+    },
+    "synthesis": {
+        "k": 12,
+        "hash_min": 0.05,
+        "semantic_high": 0.48,
+        "semantic_min": 0.40,
+    },
+}
 HF_MODEL_ID = "meta-llama/Meta-Llama-3.1-8B-Instruct"
 HF_FALLBACK_MODEL_ID = "HuggingFaceH4/zephyr-7b-beta"
 MODEL_ATTEMPTS = 2
@@ -329,10 +349,19 @@ class RAGService:
     def retrieve(
         self,
         question: str,
-        k: int = TOP_K,
+        k: int | None = None,
         history: List[ChatMessage] | None = None,
         document_ids: Optional[List[str]] = None,
+        retrieval_mode: str = "balanced",
     ) -> Tuple[str, List[SourceChunk]]:
+        mode_cfg = RETRIEVAL_MODE_SETTINGS.get(
+            retrieval_mode, RETRIEVAL_MODE_SETTINGS["balanced"]
+        )
+        effective_k = int(mode_cfg["k"]) if k is None else k
+        hash_min = float(mode_cfg["hash_min"])
+        semantic_high = float(mode_cfg["semantic_high"])
+        semantic_min = float(mode_cfg["semantic_min"])
+
         retrieval_query = question
         query_terms = _significant_terms(question)
         if history:
@@ -357,18 +386,18 @@ class RAGService:
                 k=None,
                 document_ids=effective_doc_ids,
             )
-            results = _sample_summary_results(results, limit=k)
+            results = _sample_summary_results(results, limit=effective_k)
         elif effective_doc_ids is not None and self._is_generic_doc_question(question):
             results = self.vector_store.similarity_search_with_score(
                 retrieval_query,
                 k=None,
                 document_ids=effective_doc_ids,
             )
-            results = _sample_summary_results(results, limit=k)
+            results = _sample_summary_results(results, limit=effective_k)
         else:
             results = self.vector_store.similarity_search_with_score(
                 retrieval_query,
-                k=k,
+                k=effective_k,
                 document_ids=effective_doc_ids,
             )
             filtered: List[Tuple[Document, float]] = []
@@ -378,11 +407,11 @@ class RAGService:
                     str(meta.get("source", ""))
                 )
                 if provider_id == "hash":
-                    if score >= MIN_RELEVANCE_SCORE and query_terms and query_terms.intersection(doc_terms):
+                    if score >= hash_min and query_terms and query_terms.intersection(doc_terms):
                         filtered.append((document, score))
                 else:
-                    if score >= SEMANTIC_HIGH_CONFIDENCE or (
-                        score >= SEMANTIC_MIN_RELEVANCE
+                    if score >= semantic_high or (
+                        score >= semantic_min
                         and query_terms
                         and query_terms.intersection(doc_terms)
                     ):
@@ -544,10 +573,14 @@ class RAGService:
         question: str,
         history: List[ChatMessage] | None = None,
         document_ids: Optional[List[str]] = None,
+        retrieval_mode: str = "balanced",
     ) -> AskResponse:
         history = history or []
         context, sources = self.retrieve(
-            question, history=history, document_ids=document_ids
+            question,
+            history=history,
+            document_ids=document_ids,
+            retrieval_mode=retrieval_mode,
         )
         if not context.strip():
             return AskResponse(
@@ -604,6 +637,7 @@ class RAGService:
         question: str,
         history: List[ChatMessage] | None = None,
         document_ids: Optional[List[str]] = None,
+        retrieval_mode: str = "balanced",
     ) -> AsyncIterator[Dict[str, Any]]:
         """Yield SSE-ready source, token, and completion events."""
         history = history or []
@@ -624,7 +658,10 @@ class RAGService:
             return
 
         context, sources = self.retrieve(
-            question, history=history, document_ids=document_ids
+            question,
+            history=history,
+            document_ids=document_ids,
+            retrieval_mode=retrieval_mode,
         )
         if not context.strip():
             yield {"type": "sources", "sources": []}
@@ -687,6 +724,12 @@ class RAGService:
         question: str,
         history: List[ChatMessage] | None = None,
         document_ids: Optional[List[str]] = None,
+        retrieval_mode: str = "balanced",
     ) -> AsyncIterator[str]:
-        response = await self.ask(question, history, document_ids=document_ids)
+        response = await self.ask(
+            question,
+            history,
+            document_ids=document_ids,
+            retrieval_mode=retrieval_mode,
+        )
         yield response.answer

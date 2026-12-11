@@ -7,6 +7,7 @@ import type {
   SourceChunk,
   UploadResponse,
 } from '../types';
+import type { RetrievalMode } from '../types/rag';
 
 const configuredBaseURL =
   import.meta.env.VITE_API_URL ||
@@ -103,8 +104,10 @@ export async function uploadFiles(
   return data;
 }
 
-export async function listDocuments(): Promise<DocumentInfo[]> {
-  const { data } = await client.get<{ documents: DocumentInfo[] }>('/documents');
+export async function listDocuments(includeChunks = false): Promise<DocumentInfo[]> {
+  const { data } = await client.get<{ documents: DocumentInfo[] }>('/documents', {
+    params: includeChunks ? { include_chunks: true } : undefined,
+  });
   return data.documents;
 }
 
@@ -116,15 +119,18 @@ export async function askQuestion(
   question: string,
   history: ChatTurn[] = [],
   documentIds?: string[],
+  retrievalMode: RetrievalMode = 'balanced',
 ): Promise<AskResponse> {
   const payload: {
     question: string;
     history: ChatTurn[];
+    retrieval_mode: RetrievalMode;
     stream: boolean;
     document_ids?: string[];
   } = {
     question,
     history,
+    retrieval_mode: retrievalMode,
     stream: false,
   };
   if (documentIds && documentIds.length > 0) {
@@ -139,17 +145,20 @@ export function askQuestionStream(
   history: ChatTurn[],
   callbacks: StreamCallbacks,
   documentIds?: string[],
+  retrievalMode: RetrievalMode = 'balanced',
 ): () => void {
   const { onSources, onToken, onDone, onError } = callbacks;
   const controller = new AbortController();
   const payload: {
     question: string;
     history: ChatTurn[];
+    retrieval_mode: RetrievalMode;
     stream: boolean;
     document_ids?: string[];
   } = {
     question,
     history,
+    retrieval_mode: retrievalMode,
     stream: true,
   };
   if (documentIds && documentIds.length > 0) {
@@ -183,11 +192,11 @@ export function askQuestionStream(
           .join('\n');
         if (!raw) return;
 
-        const payload = parseStreamPayload(raw);
-        if (payload.type === 'sources') onSources?.(payload.sources);
-        if (payload.type === 'token') onToken?.(payload.content);
-        if (payload.type === 'error') throw new Error(payload.detail);
-        if (payload.type === 'done') {
+        const payloadEvent = parseStreamPayload(raw);
+        if (payloadEvent.type === 'sources') onSources?.(payloadEvent.sources);
+        if (payloadEvent.type === 'token') onToken?.(payloadEvent.content);
+        if (payloadEvent.type === 'error') throw new Error(payloadEvent.detail);
+        if (payloadEvent.type === 'done') {
           completed = true;
           onDone?.();
         }

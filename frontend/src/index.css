@@ -1,34 +1,259 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+:root {
+  --luna-ice: #FF9BFF;
+  --luna-aqua: #C84BFF;
+  --luna-cerulean: #5E23EB;
+  --luna-abyss: #141024;
+  --luna-midnight: #0A0812;
+}
+
+@theme {
+  --color-luna-ice: #FF9BFF;
+  --color-luna-aqua: #C84BFF;
+  --color-luna-cerulean: #5E23EB;
+  --color-luna-abyss: #141024;
+  --color-luna-midnight: #0A0812;
+  --font-serif: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
 
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: #0A0812;
+    color: #F2ECF9;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
   body {
-    @apply bg-surface text-gray-100;
+    background-color: #0A0812;
+    color: #F2ECF9;
+    overflow-x: hidden;
   }
 
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid #FF9BFF;
+    outline-offset: 2px;
   }
 
-  ::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-surface-border;
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
-@layer components {
-  .glass {
-    @apply border border-surface-border/80 bg-surface-elevated/70 backdrop-blur-xl;
-  }
+/* Minimal dark studio canvas with ultra-subtle violet atmosphere */
+.luna-backdrop {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(94, 35, 235, 0.1) 0%, rgba(25, 14, 48, 0.08) 32%, rgba(10, 8, 18, 0) 62%),
+    #0A0812;
+}
 
-  .gradient-border {
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.4), rgba(168, 85, 247, 0.2));
+/*
+ * Minimal luminous search bar inspired by the neon-violet / orchid-pink gradient bars:
+ * Sleek, restrained gradient rim with subtle inner core sheen.
+ */
+.luna-search-shell {
+  position: relative;
+  border-radius: 14px;
+  padding: 1px;
+  --mx: 50%;
+  --my: 50%;
+  --spot-opacity: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(37, 13, 89, 0.75) 0%,
+    rgba(94, 35, 235, 0.75) 24%,
+    rgba(200, 75, 255, 0.85) 48%,
+    rgba(255, 155, 255, 0.8) 54%,
+    rgba(200, 75, 255, 0.75) 68%,
+    rgba(94, 35, 235, 0.65) 86%,
+    rgba(37, 13, 89, 0.7) 100%
+  );
+  box-shadow:
+    0 0 24px -8px rgba(200, 75, 255, 0.34),
+    0 8px 24px -12px rgba(0, 0, 0, 0.85);
+  transition: box-shadow 240ms ease;
+}
+
+/* Cursor-tracking specular border rim highlight */
+.luna-search-shell::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    210px circle at var(--mx) var(--my),
+    rgba(255, 214, 255, 0.95) 0%,
+    rgba(255, 155, 255, 0.62) 28%,
+    rgba(200, 75, 255, 0.25) 54%,
+    transparent 74%
+  );
+  opacity: var(--spot-opacity);
+  transition: opacity 260ms ease;
+}
+
+.luna-search-shell:focus-within,
+.luna-search-shell[data-focused='true'] {
+  box-shadow:
+    0 0 32px -6px rgba(200, 75, 255, 0.52),
+    0 0 60px -16px rgba(255, 155, 255, 0.28),
+    0 10px 28px -12px rgba(0, 0, 0, 0.9);
+}
+
+.luna-search-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: 13px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 52% 160% at 50% 58%, rgba(255, 155, 255, 0.14) 0%, rgba(200, 75, 255, 0.12) 28%, rgba(94, 35, 235, 0.16) 56%, rgba(16, 12, 28, 0.96) 86%),
+    linear-gradient(
+      90deg,
+      #0D0A17 0%,
+      #150D29 24%,
+      #221147 50%,
+      #150D29 76%,
+      #0D0A17 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 155, 255, 0.22),
+    inset 0 -1px 0 rgba(200, 75, 255, 0.14);
+}
+
+/* Soft inner glass reflection tracking pointer inside the search capsule */
+.luna-search-specular {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    240px circle at var(--mx) var(--my),
+    rgba(255, 185, 255, 0.16) 0%,
+    rgba(200, 75, 255, 0.07) 42%,
+    transparent 72%
+  );
+  opacity: var(--spot-opacity);
+  transition: opacity 260ms ease;
+}
+
+/* Razor-thin top-edge specular glint gliding along the upper rim */
+.luna-search-rim-glint {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: radial-gradient(
+    150px 10px at var(--mx) 0px,
+    rgba(255, 232, 255, 0.95) 0%,
+    rgba(255, 155, 255, 0.5) 45%,
+    transparent 80%
+  );
+  opacity: var(--spot-opacity);
+  transition: opacity 240ms ease;
+}
+
+/* Luminous violet-orchid send button */
+.luna-glow-pill {
+  background: linear-gradient(135deg, #5E23EB 0%, #A93BFF 58%, #E97BFF 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 0 18px -4px rgba(200, 75, 255, 0.55);
+}
+
+.luna-glow-pill:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 0 24px -2px rgba(255, 155, 255, 0.7);
+}
+
+/* Vertical luminous bar emblem matching the reference image */
+.luna-pill-bar {
+  background: linear-gradient(
+    180deg,
+    #090418 0%,
+    #220B52 16%,
+    #5E23EB 40%,
+    #C84BFF 60%,
+    #FF9BFF 74%,
+    #B638FF 86%,
+    #220B52 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 155, 255, 0.5),
+    inset 0 -1px 2px rgba(200, 75, 255, 0.4),
+    0 0 14px rgba(200, 75, 255, 0.45);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(7, 3, 18, 0.5);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(94, 35, 235, 0.55);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 75, 255, 0.78);
+}
+
+@keyframes lunaFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-luna-fade-up {
+  animation: lunaFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lunaPulseGlow {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.animate-luna-pulse {
+  animation: lunaPulseGlow 2.4s ease-in-out infinite;
+}
+
+@keyframes lunaPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-luna-popover {
+  animation: lunaPopoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

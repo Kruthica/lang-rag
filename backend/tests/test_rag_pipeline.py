@@ -545,6 +545,29 @@ class RagPipelineTests(unittest.TestCase):
                 rebuilt = service.rebuild_index_if_empty()
                 self.assertGreater(rebuilt, 0)
 
+    def test_retrieval_mode_adjusts_strict_and_synthesis_thresholds(self):
+        store = VectorStoreService(self.settings)
+        store.add_documents(
+            [
+                Document(
+                    page_content="Deadlock detection uses wait-for graphs and preemption.",
+                    metadata={"document_id": "d1", "source": "os.pdf", "page": 1},
+                ),
+                *[
+                    Document(
+                        page_content=f"Section {i} notes on deadlock avoidance strategies.",
+                        metadata={"document_id": "d2", "source": "extra.pdf", "page": i},
+                    )
+                    for i in range(1, 10)
+                ],
+            ]
+        )
+        rag = RAGService(self.settings, vector_store=store)
+        _, strict_sources = rag.retrieve("deadlock", retrieval_mode="strict")
+        _, synthesis_sources = rag.retrieve("deadlock", retrieval_mode="synthesis")
+        self.assertLessEqual(len(strict_sources), 5)
+        self.assertGreater(len(synthesis_sources), len(strict_sources))
+
 
 if __name__ == "__main__":
     unittest.main()
