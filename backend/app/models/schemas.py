@@ -10,6 +10,11 @@ class HealthResponse(BaseModel):
     version: str = "1.0.0"
     hf_configured: bool
     hf_model: str
+    hf_fallback_model: str
+    groq_configured: bool = False
+    llm_provider: str = "huggingface"
+    llm_model: str = ""
+    embedding_provider: str = "hash"
 
 
 class SourceChunk(BaseModel):
@@ -32,11 +37,18 @@ class UploadResponse(BaseModel):
     skipped: List[str] = Field(default_factory=list)
 
 
+class DocumentChunkInfo(BaseModel):
+    chunk_id: str
+    content: str
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
 class DocumentInfo(BaseModel):
     id: str
     filename: str
     chunk_count: int
     uploaded_at: str
+    chunks: List[DocumentChunkInfo] = Field(default_factory=list)
 
 
 class DocumentsListResponse(BaseModel):
@@ -51,6 +63,7 @@ class ChatMessage(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     history: List[ChatMessage] = Field(default_factory=list)
+    document_ids: Optional[List[str]] = None
     stream: bool = False
 
 

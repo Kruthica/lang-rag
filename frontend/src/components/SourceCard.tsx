@@ -1,7 +1,14 @@
 import { motion } from 'framer-motion';
 import { FileText } from 'lucide-react';
+import type { SourceChunk } from '../types';
 
-export default function SourceCard({ source, index, highlighted }) {
+interface SourceCardProps {
+  source: SourceChunk;
+  index: number;
+  highlighted?: boolean;
+}
+
+export default function SourceCard({ source, index, highlighted }: SourceCardProps) {
   const scorePercent = Math.round((source.score || 0) * 100);
 
   return (

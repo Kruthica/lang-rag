@@ -12,7 +12,7 @@ from langchain_core.embeddings import Embeddings
 
 from app.core.config import Settings, get_settings
 from app.core.logging_config import get_logger
-from app.services.embedding_service import get_embeddings
+from app.services.embedding_service import active_embedding_provider_id, get_embeddings
 
 logger = get_logger(__name__)
 _STORE_LOCK = threading.RLock()
@@ -34,7 +34,7 @@ class VectorStoreService:
 
     @property
     def embeddings(self) -> Embeddings:
-        return get_embeddings()
+        return get_embeddings(self.settings)
 
     def _load(self) -> List[Dict]:
         if not self.store_path.exists():
@@ -89,10 +89,40 @@ class VectorStoreService:
             self._records = self._load()
             return bool(self._records)
 
+    def needs_reindex(self) -> bool:
+        """Return True when stored vectors were built with a different embedding provider."""
+        expected = active_embedding_provider_id(self.settings)
+        with _STORE_LOCK:
+            self._records = self._load()
+            if not self._records:
+                return False
+            return any(
+                (record.get("embedding_provider") or "hash") != expected
+                for record in self._records
+            )
+
+    def clear(self) -> None:
+        with _STORE_LOCK:
+            self._records = []
+            self._save()
+
+    def get_chunks_by_document_id(self, document_id: str) -> List[Document]:
+        with _STORE_LOCK:
+            self._records = self._load()
+            return [
+                Document(
+                    page_content=record["content"],
+                    metadata=dict(record["metadata"]),
+                )
+                for record in self._records
+                if record["metadata"].get("document_id") == document_id
+            ]
+
     def add_documents(self, chunks: List[Document]) -> int:
         if not chunks:
             return 0
         try:
+            provider_id = active_embedding_provider_id(self.settings)
             vectors = self.embeddings.embed_documents(
                 [chunk.page_content for chunk in chunks]
             )
@@ -110,6 +140,7 @@ class VectorStoreService:
                     "content": chunk.page_content,
                     "metadata": dict(chunk.metadata),
                     "vector": vector,
+                    "embedding_provider": provider_id,
                 }
                 for chunk, vector in zip(chunks, vectors)
             ]
@@ -136,9 +167,12 @@ class VectorStoreService:
         logger.info("Deleted vectors for document_id=%s", document_id)
 
     def similarity_search_with_score(
-        self, query: str, k: int = 5
+        self,
+        query: str,
+        k: int | None = 5,
+        document_ids: Optional[List[str]] = None,
     ) -> List[Tuple[Document, float]]:
-        if k <= 0:
+        if k is not None and k <= 0:
             return []
         try:
             query_vector = self.embeddings.embed_query(query)
@@ -146,11 +180,17 @@ class VectorStoreService:
                 math.isfinite(value) for value in query_vector
             ):
                 raise ValueError("Embedding provider returned an invalid query vector")
+            allowed_ids = set(document_ids) if document_ids is not None else None
             with _STORE_LOCK:
                 self._records = self._load()
                 records = list(self._records)
             scored = []
             for record in records:
+                if (
+                    allowed_ids is not None
+                    and record["metadata"].get("document_id") not in allowed_ids
+                ):
+                    continue
                 score = self._cosine_similarity(query_vector, record["vector"])
                 if score is None:
                     logger.warning(
@@ -168,7 +208,7 @@ class VectorStoreService:
                     )
                 )
             scored.sort(key=lambda item: item[1], reverse=True)
-            return scored[:k]
+            return scored[:k] if k is not None else scored
         except VectorStoreError:
             raise
         except Exception as exc:

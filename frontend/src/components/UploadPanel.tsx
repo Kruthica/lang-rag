@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type DragEvent, type ChangeEvent } from 'react';
 import { motion } from 'framer-motion';
 import { CloudUpload, File, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -9,10 +9,10 @@ const MAX_MB = 50;
 export default function UploadPanel() {
   const { handleUpload, uploadProgress, documents, handleDeleteDocument } = useChat();
   const [dragOver, setDragOver] = useState(false);
-  const [pending, setPending] = useState([]);
+  const [pending, setPending] = useState<string[]>([]);
 
-  const validate = (files) => {
-    const valid = [];
+  const validate = (files: File[]): File[] => {
+    const valid: File[] = [];
     for (const f of files) {
       if (!f.name.toLowerCase().endsWith('.pdf')) continue;
       if (f.size > MAX_MB * 1024 * 1024) continue;
@@ -22,7 +22,7 @@ export default function UploadPanel() {
   };
 
   const onFiles = useCallback(
-    async (fileList) => {
+    async (fileList: FileList | null) => {
       const selected = Array.from(fileList || []);
       const files = validate(selected);
       if (files.length !== selected.length) {
@@ -36,13 +36,13 @@ export default function UploadPanel() {
         setPending([]);
       }
     },
-    [handleUpload]
+    [handleUpload],
   );
 
-  const onDrop = (e) => {
-    e.preventDefault();
+  const onDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
     setDragOver(false);
-    onFiles(e.dataTransfer.files);
+    void onFiles(event.dataTransfer.files);
   };
 
   return (
@@ -64,9 +64,9 @@ export default function UploadPanel() {
           accept=".pdf,application/pdf"
           multiple
           className="hidden"
-          onChange={(e) => {
-            onFiles(e.target.files);
-            e.target.value = '';
+          onChange={(event: ChangeEvent<HTMLInputElement>) => {
+            void onFiles(event.target.files);
+            event.target.value = '';
           }}
         />
         <CloudUpload className="mb-2 h-8 w-8 text-accent-glow" />
@@ -104,7 +104,6 @@ export default function UploadPanel() {
               <File className="h-4 w-4 shrink-0 text-accent-glow" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{doc.filename}</p>
-                <p className="text-[10px] text-gray-500">{doc.chunk_count} chunks</p>
               </div>
               <button
                 type="button"

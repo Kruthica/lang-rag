@@ -1,6 +1,4 @@
-"""
-End-to-end ingestion: save PDF → load → chunk → embed → Chroma + registry.
-"""
+"""End-to-end ingestion: save PDF, extract pages, chunk, embed, and persist."""
 
 import asyncio
 import hashlib
@@ -9,6 +7,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from fastapi import UploadFile
+from langchain_core.documents import Document
 
 from app.core.config import Settings, get_settings
 from app.core.logging_config import get_logger
@@ -85,6 +84,45 @@ class IngestService:
         count = self.vector_store.add_documents(chunks)
 
         return doc_id, count
+
+    def rebuild_index_if_empty(self) -> int:
+        """Re-index registered PDFs when the persisted vector file is missing or stale."""
+        if self.vector_store.has_documents():
+            if not self.vector_store.needs_reindex():
+                return 0
+            logger.info("Embedding provider changed; clearing stale vector store before rebuild")
+            self.vector_store.clear()
+
+        chunks_to_add: List[Document] = []
+        for record in load_registry(self.upload_dir):
+            stored_path = record.get("stored_path")
+            document_id = record.get("id")
+            filename = record.get("filename")
+            if not all(
+                isinstance(value, str) and value
+                for value in (stored_path, document_id, filename)
+            ):
+                logger.warning("Skipping incomplete document registry record during rebuild")
+                continue
+
+            path = Path(stored_path)
+            if not path.is_file():
+                logger.warning("Skipping missing upload while rebuilding index: %s", path)
+                continue
+
+            try:
+                pages = load_pdf(path, document_id=document_id, filename=filename)
+            except PDFLoadError as exc:
+                logger.warning(
+                    "Skipping unreadable upload during index rebuild: %s",
+                    exc,
+                )
+                continue
+            chunks_to_add.extend(chunk_documents(pages))
+
+        rebuilt_chunks = self.vector_store.add_documents(chunks_to_add)
+        logger.info("Rebuilt %d vector chunks from registered uploads", rebuilt_chunks)
+        return rebuilt_chunks
 
     def _find_existing_by_hash(self, content_hash: str) -> dict | None:
         """Return a registry record for identical file content, if present."""

@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+ENV EMBEDDING_PROVIDER=hash
+ENV ENABLE_LOCAL_LLM_FALLBACK=false
 ENV UPLOAD_DIR=/app/uploads
 ENV CHROMA_DB_DIR=/app/vectorstore
 

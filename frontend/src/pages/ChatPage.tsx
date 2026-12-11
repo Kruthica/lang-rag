@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Send } from 'lucide-react';
 import { useChat } from '../context/ChatContext';
@@ -9,18 +9,18 @@ import TypingLoader from '../components/TypingLoader';
 export default function ChatPage() {
   const { messages, sendMessage, isLoading } = useChat();
   const [input, setInput] = useState('');
-  const bottomRef = useRef(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  const submit = (e) => {
-    e.preventDefault();
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     const q = input.trim();
     if (!q) return;
     setInput('');
-    sendMessage(q);
+    void sendMessage(q);
   };
 
   const lastMessage = messages[messages.length - 1];

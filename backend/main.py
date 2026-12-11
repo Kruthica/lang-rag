@@ -10,6 +10,7 @@ from app.api.routes import ask, documents, health, upload
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging, get_logger
 from app.services.embedding_service import get_embeddings
+from app.services.ingest_service import IngestService
 from app.utils.file_utils import ensure_dir
 
 setup_logging()
@@ -21,7 +22,8 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     ensure_dir(Path(settings.upload_dir))
     ensure_dir(Path(settings.chroma_db_dir))
-    await asyncio.to_thread(get_embeddings)
+    await asyncio.to_thread(get_embeddings, settings)
+    await asyncio.to_thread(IngestService(settings).rebuild_index_if_empty)
     logger.info(
         "RAG backend started — upload_dir=%s vector_store=%s",
         settings.upload_dir,

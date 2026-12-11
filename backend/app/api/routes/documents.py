@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.api.deps import get_vector_store_service
 from app.core.config import get_settings
 from app.core.logging_config import get_logger
-from app.models.schemas import DocumentInfo, DocumentsListResponse
+from app.models.schemas import DocumentChunkInfo, DocumentInfo, DocumentsListResponse
 from app.services.vector_store import VectorStoreError, VectorStoreService
 from app.utils.file_utils import get_document_record, load_registry, remove_document_record
 
@@ -14,19 +14,41 @@ logger = get_logger(__name__)
 
 
 @router.get("/documents", response_model=DocumentsListResponse)
-async def list_documents() -> DocumentsListResponse:
+async def list_documents(
+    include_chunks: bool = Query(default=False),
+) -> DocumentsListResponse:
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     records = load_registry(upload_dir)
-    docs = [
-        DocumentInfo(
-            id=r["id"],
-            filename=r.get("filename", "unknown"),
-            chunk_count=int(r.get("chunk_count", 0)),
-            uploaded_at=r.get("uploaded_at", ""),
+    vector_store = get_vector_store_service() if include_chunks else None
+    docs = []
+    for record in records:
+        chunks = []
+        if vector_store is not None:
+            try:
+                chunks = [
+                    DocumentChunkInfo(
+                        chunk_id=str(chunk.metadata.get("chunk_id", "")),
+                        content=chunk.page_content,
+                        metadata=chunk.metadata,
+                    )
+                    for chunk in vector_store.get_chunks_by_document_id(record["id"])
+                ]
+            except VectorStoreError as exc:
+                logger.error("Could not read chunks for document %s: %s", record["id"], exc)
+                raise HTTPException(
+                    status_code=500, detail="Could not read document chunks"
+                ) from exc
+
+        docs.append(
+            DocumentInfo(
+                id=record["id"],
+                filename=record.get("filename", "unknown"),
+                chunk_count=int(record.get("chunk_count", 0)),
+                uploaded_at=record.get("uploaded_at", ""),
+                chunks=chunks,
+            )
         )
-        for r in records
-    ]
     return DocumentsListResponse(documents=docs)
 
 

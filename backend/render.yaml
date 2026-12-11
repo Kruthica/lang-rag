@@ -1,6 +1,35 @@
 services:
   - type: web
     name: rag-backend
-    env: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port 10000
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL_ID
+        value: openai/gpt-oss-120b
+      - key: GROQ_FALLBACK_MODEL_ID
+        value: qwen/qwen3.8-27b
+      - key: HF_TOKEN
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: EMBEDDING_PROVIDER
+        value: hash
+      - key: ENABLE_LOCAL_LLM_FALLBACK
+        value: "false"
+      - key: HF_MODEL_ID
+        value: meta-llama/Meta-Llama-3.1-8B-Instruct
+      - key: HF_FALLBACK_MODEL_ID
+        value: HuggingFaceH4/zephyr-7b-beta
+      - key: LLM_TIMEOUT_SECONDS
+        value: "120"
+      - key: CHROMA_DB_DIR
+        value: /tmp/vectorstore
+      - key: UPLOAD_DIR
+        value: /tmp/uploads

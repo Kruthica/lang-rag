@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI, UploadFile
 from fastapi.testclient import TestClient
@@ -14,13 +14,13 @@ from starlette.datastructures import Headers
 
 from app.core.config import Settings
 from app.api.routes import ask, documents, upload
-from app.models.schemas import ChatMessage
+from app.models.schemas import AskResponse, ChatMessage
 from app.services.embedding_service import HashEmbeddings
 from app.services.ingest_service import IngestService
 from app.services.pdf_loader import PDFLoadError, load_pdf
-from app.services.rag_service import RAGService
+from app.services.rag_service import RAGService, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from app.services.vector_store import VectorStoreService
-from app.utils.file_utils import load_registry
+from app.utils.file_utils import add_document_record, load_registry
 
 
 def make_text_pdf(pages: list[str]) -> bytes:
@@ -85,9 +85,13 @@ class RagPipelineTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         root = Path(self.temporary.name)
         self.settings = Settings(
+            _env_file=None,
             upload_dir=str(root / "uploads"),
             chroma_db_dir=str(root / "vectors"),
             hf_token="",
+            openai_api_key="",
+            groq_api_key="",
+            embedding_provider="hash",
         )
         self.embeddings = HashEmbeddings()
 
@@ -202,8 +206,41 @@ class RagPipelineTests(unittest.TestCase):
         self.assertTrue(response.sources)
 
         unrelated = asyncio.run(rag.ask("What is the mass of Jupiter?"))
-        self.assertIn("couldn't find relevant information", unrelated.answer)
+        self.assertEqual(
+            unrelated.answer,
+            "The provided documents do not contain information about that.",
+        )
         self.assertFalse(unrelated.sources)
+
+    def test_grounding_prompt_limits_history_to_intent_and_requires_exact_refusal(self):
+        self.assertIn("Chat history is for intent and resolving references only", SYSTEM_PROMPT)
+        self.assertIn("Do not merge unrelated chunks", SYSTEM_PROMPT)
+        self.assertIn(
+            '"The provided documents do not contain information about that."',
+            SYSTEM_PROMPT,
+        )
+        self.assertIn("Chat History (intent only; not evidence)", USER_PROMPT_TEMPLATE)
+
+    def test_startup_rebuilds_empty_vector_store_from_registered_uploads(self):
+        service = IngestService(self.settings)
+        pdf_path, content_hash = asyncio.run(
+            service.save_upload(upload_file("facts.pdf", make_text_pdf(["The capital of France is Paris."])))
+        )
+        document_id, chunk_count = service.ingest_file(pdf_path, "facts.pdf")
+        add_document_record(
+            Path(self.settings.upload_dir),
+            filename="facts.pdf",
+            stored_path=str(pdf_path),
+            chunk_count=chunk_count,
+            document_id=document_id,
+            content_hash=content_hash,
+        )
+        service.vector_store.store_path.unlink()
+
+        rebuilt = IngestService(self.settings).rebuild_index_if_empty()
+
+        self.assertGreater(rebuilt, 0)
+        self.assertTrue(VectorStoreService(self.settings).has_documents())
 
     def test_vector_data_reloads_and_deletes_across_service_instances(self):
         first_store = VectorStoreService(self.settings)
@@ -252,13 +289,14 @@ class RagPipelineTests(unittest.TestCase):
         store.add_documents(
             [
                 Document(
-                    page_content="The project began in 2023.",
-                    metadata={"document_id": "summary", "source": "report.pdf", "page": 1},
-                ),
-                Document(
-                    page_content="The project completed its first phase in 2024.",
-                    metadata={"document_id": "summary", "source": "report.pdf", "page": 2},
-                ),
+                    page_content=f"The report describes project milestone {year}.",
+                    metadata={
+                        "document_id": "summary",
+                        "source": "report.pdf",
+                        "page": page,
+                    },
+                )
+                for page, year in enumerate(range(2023, 2035), start=1)
             ]
         )
         rag = RAGService(self.settings, vector_store=store)
@@ -266,7 +304,8 @@ class RagPipelineTests(unittest.TestCase):
         context, sources = rag.retrieve("Summarize this document")
 
         self.assertIn("2023", context)
-        self.assertIn("2024", context)
+        self.assertIn("2034", context)
+        self.assertEqual(len(sources), 8)
         self.assertEqual({source.filename for source in sources}, {"report.pdf"})
 
     def test_generation_receives_retrieved_context_and_returns_model_answer(self):
@@ -303,6 +342,44 @@ class RagPipelineTests(unittest.TestCase):
         self.assertIn("The capital of France is Paris.", fake_model.messages[1]["content"])
         self.assertTrue(response.sources)
 
+    def test_generation_retries_primary_then_falls_back_and_parses_json_answer(self):
+        self.settings.hf_token = "test-token"
+        store = VectorStoreService(self.settings)
+        store.add_documents(
+            [
+                Document(
+                    page_content="The capital of France is Paris.",
+                    metadata={"document_id": "doc", "source": "facts.pdf", "page": 1},
+                )
+            ]
+        )
+        rag = RAGService(self.settings, vector_store=store)
+
+        class FakeModel:
+            def __init__(self):
+                self.calls = []
+
+            def chat_completion(self, *, model, **kwargs):
+                self.calls.append(model)
+                if model == "meta-llama/Meta-Llama-3.1-8B-Instruct":
+                    raise RuntimeError("temporary provider error")
+                return {"choices": [{"message": {"content": '{"answer":"Paris."}'}}]}
+
+        fake_model = FakeModel()
+        rag._get_llm = lambda: fake_model
+        with patch("app.services.rag_service.asyncio.sleep", new_callable=AsyncMock):
+            response = asyncio.run(rag.ask("What is the capital of France?"))
+
+        self.assertEqual(response.answer, "Paris.")
+        self.assertEqual(
+            fake_model.calls,
+            [
+                "meta-llama/Meta-Llama-3.1-8B-Instruct",
+                "meta-llama/Meta-Llama-3.1-8B-Instruct",
+                "HuggingFaceH4/zephyr-7b-beta",
+            ],
+        )
+
     def test_api_upload_list_ask_and_stream_contracts(self):
         ingest = IngestService(self.settings)
         rag = RAGService(self.settings)
@@ -315,6 +392,11 @@ class RagPipelineTests(unittest.TestCase):
             patch.object(upload, "get_ingest_service", return_value=ingest),
             patch.object(ask, "get_rag_service", return_value=rag),
             patch.object(documents, "get_settings", return_value=self.settings),
+            patch.object(
+                documents,
+                "get_vector_store_service",
+                return_value=ingest.vector_store,
+            ),
             TestClient(app) as client,
         ):
             pdf = make_text_pdf(["The capital of France is Paris."])
@@ -328,6 +410,12 @@ class RagPipelineTests(unittest.TestCase):
             listing = client.get("/documents")
             self.assertEqual(listing.status_code, 200)
             self.assertEqual(listing.json()["documents"][0]["filename"], "facts.pdf")
+            detailed_listing = client.get("/documents?include_chunks=true")
+            self.assertEqual(detailed_listing.status_code, 200)
+            listed_chunk = detailed_listing.json()["documents"][0]["chunks"][0]
+            self.assertIn("Paris", listed_chunk["content"])
+            self.assertTrue(listed_chunk["chunk_id"])
+            self.assertEqual(listed_chunk["metadata"]["page"], 1)
 
             payload = {"question": "What is the capital of France?", "history": []}
             answer = client.post("/ask", json=payload)
@@ -335,10 +423,127 @@ class RagPipelineTests(unittest.TestCase):
             self.assertIn("Paris", answer.json()["answer"])
             self.assertTrue(answer.json()["sources"])
 
-            stream = client.post("/ask/stream", json=payload)
+            with patch.object(
+                rag,
+                "ask",
+                new=AsyncMock(
+                    return_value=AskResponse(answer="x" * 170, sources=[])
+                ),
+            ):
+                stream = client.post("/ask/stream", json=payload)
             self.assertEqual(stream.status_code, 200)
             self.assertIn('"type": "sources"', stream.text)
+            self.assertEqual(stream.text.count('"type": "token"'), 3)
             self.assertIn('"type": "done"', stream.text)
+
+    def test_document_ids_scoping_and_filename_matching(self):
+        service = IngestService(self.settings)
+        first_id, _, _ = asyncio.run(
+            service.process_upload(
+                upload_file("alpha.pdf", make_text_pdf(["Alpha discusses deadlock recovery."]))
+            )
+        )
+        second_id, _, _ = asyncio.run(
+            service.process_upload(
+                upload_file("beta.pdf", make_text_pdf(["Beta discusses binary trees."]))
+            )
+        )
+        rag = RAGService(self.settings, vector_store=service.vector_store)
+
+        scoped_ctx, scoped_sources = rag.retrieve(
+            "Summarize this document", document_ids=[second_id]
+        )
+        self.assertIn("binary trees", scoped_ctx)
+        self.assertEqual({source.filename for source in scoped_sources}, {"beta.pdf"})
+
+        filename_ctx, filename_sources = rag.retrieve("What does alpha.pdf cover?")
+        self.assertIn("deadlock", filename_ctx)
+        self.assertEqual({source.filename for source in filename_sources}, {"alpha.pdf"})
+
+    def test_groq_chat_and_true_token_streaming(self):
+        self.settings.openai_api_key = "gsk_test_key"
+        store = VectorStoreService(self.settings)
+        store.add_documents(
+            [
+                Document(
+                    page_content="Dynamic deadlock detection uses wait-for graphs.",
+                    metadata={"document_id": "da2", "source": "DA2.pdf", "page": 1},
+                )
+            ]
+        )
+        rag = RAGService(self.settings, vector_store=store)
+
+        class FakeStreamClient:
+            def __init__(self):
+                self.models = []
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(create=self._create)
+                )
+
+            def _create(self, *, model, stream=False, **kwargs):
+                self.models.append((model, stream))
+                if model == "openai/gpt-oss-120b":
+                    raise RuntimeError("primary temporary error")
+                if stream:
+                    return iter(
+                        [
+                            SimpleNamespace(
+                                choices=[SimpleNamespace(delta=SimpleNamespace(content="Wait-for "))]
+                            ),
+                            SimpleNamespace(
+                                choices=[SimpleNamespace(delta=SimpleNamespace(content="graphs."))]
+                            ),
+                        ]
+                    )
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content="Wait-for graphs."))]
+                )
+
+        fake_client = FakeStreamClient()
+        rag._get_openai_client = lambda: fake_client
+
+        ask_res = asyncio.run(rag.ask("What does deadlock detection use?"))
+        self.assertEqual(ask_res.answer, "Wait-for graphs.")
+
+        async def collect():
+            return [
+                ev
+                async for ev in rag.ask_stream_events("What does deadlock detection use?")
+            ]
+
+        events = asyncio.run(collect())
+        self.assertEqual(events[0]["type"], "sources")
+        tokens = [ev["content"] for ev in events if ev["type"] == "token"]
+        self.assertEqual(tokens, ["Wait-for ", "graphs."])
+        self.assertEqual(events[-1]["type"], "done")
+
+    def test_rebuild_index_if_empty_reindexes_on_provider_mismatch(self):
+        service = IngestService(self.settings)
+        pdf_path, content_hash = asyncio.run(
+            service.save_upload(upload_file("facts.pdf", make_text_pdf(["Deadlock detection notes."])))
+        )
+        doc_id, chunk_count = service.ingest_file(pdf_path, "facts.pdf")
+        add_document_record(
+            Path(self.settings.upload_dir),
+            filename="facts.pdf",
+            stored_path=str(pdf_path),
+            chunk_count=chunk_count,
+            document_id=doc_id,
+            content_hash=content_hash,
+        )
+        self.assertFalse(service.vector_store.needs_reindex())
+
+        with patch(
+            "app.services.vector_store.active_embedding_provider_id",
+            return_value="local:bge-small-en-v1.5",
+        ):
+            self.assertTrue(service.vector_store.needs_reindex())
+            with patch(
+                "app.services.embedding_service.active_embedding_provider_id",
+                return_value="hash",
+            ):
+                rebuilt = service.rebuild_index_if_empty()
+                self.assertGreater(rebuilt, 0)
 
 
 if __name__ == "__main__":

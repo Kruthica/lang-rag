@@ -6,9 +6,39 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Bot, Copy, Check, User } from 'lucide-react';
 import toast from 'react-hot-toast';
-import SourceCard from './SourceCard';
+import type { Components } from 'react-markdown';
+import type { ChatMessage } from '../types';
 
-export default function MessageBubble({ message, isStreaming }) {
+interface MessageBubbleProps {
+  message: ChatMessage;
+  isStreaming: boolean;
+}
+
+const markdownComponents: Components = {
+  code({ className, children }) {
+    const match = /language-(\w+)/.exec(className || '');
+    if (match) {
+      return (
+        <SyntaxHighlighter
+          style={oneDark}
+          language={match[1]}
+          PreTag="div"
+          className="rounded-lg !text-xs"
+        >
+          {String(children).replace(/\n$/, '')}
+        </SyntaxHighlighter>
+      );
+    }
+
+    return (
+      <code className="rounded bg-surface px-1 py-0.5 text-accent-glow">
+        {children}
+      </code>
+    );
+  },
+};
+
+export default function MessageBubble({ message, isStreaming }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const [copied, setCopied] = useState(false);
 
@@ -47,51 +77,11 @@ export default function MessageBubble({ message, isStreaming }) {
             <div className={`prose prose-invert prose-sm max-w-none ${message.isError ? 'text-amber-300' : ''}`}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                components={{
-                  code({ inline, className, children, ...props }) {
-                    const match = /language-(\w+)/.exec(className || '');
-
-                    if (!inline && match) {
-                      return (
-                        <SyntaxHighlighter
-                          style={oneDark}
-                          language={match[1]}
-                          PreTag="div"
-                          className="rounded-lg !text-xs"
-                          {...props}
-                        >
-                          {String(children).replace(/\n$/, '')}
-                        </SyntaxHighlighter>
-                      );
-                    }
-
-                    return (
-                      <code
-                        className="rounded bg-surface px-1 py-0.5 text-accent-glow"
-                        {...props}
-                      >
-                        {children}
-                      </code>
-                    );
-                  },
-                }}
+                components={markdownComponents}
               >
                 {message.content || (isStreaming ? '…' : '')}
               </ReactMarkdown>
             </div>
-
-            {message.sources?.length > 0 && (
-              <div className="mt-3 space-y-2">
-                <p className="text-xs font-medium text-gray-400">Sources</p>
-                {message.sources.map((source, index) => (
-                  <SourceCard
-                    key={`${source.filename}-${source.page}-${index}`}
-                    source={source}
-                    index={index}
-                  />
-                ))}
-              </div>
-            )}
 
             {!isUser && message.content && (
               <button

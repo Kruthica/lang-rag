@@ -5,7 +5,10 @@ import App from './App';
 import { ChatProvider } from './context/ChatContext';
 import './index.css';
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+const rootElement = document.getElementById('root');
+if (!rootElement) throw new Error('Missing root element');
+
+ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <ChatProvider>
       <App />

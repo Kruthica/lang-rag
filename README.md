@@ -1,6 +1,6 @@
 # Lang-RAG
 
-A production-ready Retrieval-Augmented Generation (RAG) system built with FastAPI, React, ChromaDB, and Hugging Face embeddings. Upload PDF documents, index them into a vector database, and interact with them through a conversational AI interface with source-grounded responses.
+A Retrieval-Augmented Generation (RAG) system built with React 18, TypeScript, Vite, FastAPI, a JSON-backed vector store, and Hugging Face Inference API. Upload PDFs, retrieve page-aware passages, and ask questions with source-grounded answers.
 
 ---
 
@@ -17,21 +17,22 @@ A production-ready Retrieval-Augmented Generation (RAG) system built with FastAP
 
 * PDF parsing and text cleaning
 * Intelligent text chunking with overlap
-* Hugging Face sentence-transformer embeddings
-* ChromaDB vector storage and retrieval
+* Deterministic 384-dimensional hashed embeddings by default
+* JSON vector storage with cosine-similarity search
 * Metadata-aware document indexing
+* Startup re-indexing from registered PDFs if the vector file is missing
 
 ### Conversational AI
 
 * Context-aware question answering
 * Source-grounded responses
 * Conversation history support
-* Streaming responses using Server-Sent Events (SSE)
+* Server-Sent Events (SSE) answer delivery
 * Confidence-based document retrieval
 
 ### Modern Frontend
 
-* React + Vite
+* React 18 + TypeScript + Vite
 * Responsive UI
 * Drag-and-drop file uploads
 * Real-time chat interface
@@ -55,9 +56,9 @@ A production-ready Retrieval-Augmented Generation (RAG) system built with FastAP
 
 * FastAPI
 * LangChain
-* ChromaDB
-* Sentence Transformers
-* Hugging Face Embeddings
+* JSON vector persistence
+* Hashed embeddings (384 dimensions)
+* Hugging Face Inference API
 * PyPDF
 * Uvicorn
 
@@ -69,9 +70,10 @@ A production-ready Retrieval-Augmented Generation (RAG) system built with FastAP
 * Tailwind CSS
 * Framer Motion
 
-### Vector Database
+### Vector Store
 
-* ChromaDB
+* `vectorstore/vectors.json`
+* Cosine similarity with term-overlap filtering
 
 ---
 ## Screenshot 
@@ -229,6 +231,8 @@ POST /ask/stream
 GET /documents
 ```
 
+Use `GET /documents?include_chunks=true` to include stored chunk text and metadata.
+
 ### Delete Document
 
 ```http
@@ -297,18 +301,22 @@ The included `render.yaml` provisions the FastAPI web service with `/health` as
 its health check. Set these secrets/values in the Render dashboard:
 
 ```env
-HF_TOKEN=your_token
+GROQ_API_KEY=your_groq_api_key
+GROQ_MODEL_ID=openai/gpt-oss-120b
+GROQ_FALLBACK_MODEL_ID=qwen/qwen3.8-27b
+HF_TOKEN=optional_huggingface_token
 EMBEDDING_PROVIDER=hash
 CORS_ORIGINS=https://your-project.vercel.app
 ```
 
 `hash` is the default lightweight embedding provider and is suitable for
-Render's free instance. Set `EMBEDDING_PROVIDER=huggingface` only when the
-service has enough memory for the Sentence Transformers model. Answers use
-the Hugging Face Inference API with
-`meta-llama/Meta-Llama-3.1-8B-Instruct`. The local `transformers` pipeline
-shown in Hugging Face examples is not suitable for Render's free memory limit;
-the deployed service calls the hosted inference API instead.
+Render's free instance. Set `EMBEDDING_PROVIDER=local` only locally or when
+installing `requirements-local.txt`. Answers stream from Groq's OpenAI-compatible
+API (`openai/gpt-oss-120b`, fallback `qwen/qwen3.8-27b`) with optional Hugging
+Face Inference fallback. Transient inference failures are retried once per model
+before switching to the fallback. If the vector file is missing at startup while
+registered PDF uploads are still present, the backend rebuilds the index from
+those uploads.
 
 The service uses:
 

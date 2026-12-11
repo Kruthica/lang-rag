@@ -4,8 +4,10 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      - .env
+      - ./backend/.env
     environment:
+      - EMBEDDING_PROVIDER=hash
+      - ENABLE_LOCAL_LLM_FALLBACK=false
       - UPLOAD_DIR=/app/uploads
       - CHROMA_DB_DIR=/app/vectorstore
       - CORS_ORIGINS=http://localhost:5173,http://localhost:80,http://localhost

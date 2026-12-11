@@ -18,7 +18,9 @@ async def ask_question(body: AskRequest) -> AskResponse:
     rag: RAGService = get_rag_service()
 
     try:
-        return await rag.ask(body.question, body.history)
+        return await rag.ask(
+            body.question, body.history, document_ids=body.document_ids
+        )
     except TimeoutError as exc:
         logger.error("Ask timeout: %s", exc)
         return AskResponse(
@@ -36,11 +38,10 @@ async def ask_question_stream(body: AskRequest):
 
     async def event_generator():
         try:
-            response = await rag.ask(body.question, body.history)
-            sources = [source.model_dump() for source in response.sources]
-            yield f"data: {json.dumps({'type': 'sources', 'sources': sources})}\n\n"
-            yield f"data: {json.dumps({'type': 'token', 'content': response.answer})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            async for event in rag.ask_stream_events(
+                body.question, body.history, document_ids=body.document_ids
+            ):
+                yield f"data: {json.dumps(event)}\n\n"
         except Exception:
             logger.exception("Streaming answer failed")
             yield f"data: {json.dumps({'type': 'error', 'detail': 'Could not generate an answer. Please try again.'})}\n\n"

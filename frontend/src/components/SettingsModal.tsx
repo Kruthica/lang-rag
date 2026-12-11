@@ -35,7 +35,7 @@ export default function SettingsModal() {
             <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-surface-border p-4">
               <div>
                 <p className="font-medium">Streaming responses</p>
-                <p className="text-xs text-gray-500">Show tokens as they arrive (SSE)</p>
+                <p className="text-xs text-gray-500">Show tokens as they arrive</p>
               </div>
               <input
                 type="checkbox"
